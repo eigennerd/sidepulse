@@ -1,0 +1,18 @@
+{
+  "animations": {
+    "blocked_error": "gold-blink-solid",
+    "completed": "green-expand",
+    "idle_ready": "off",
+    "lid_closed": "lid-closed",
+    "lid_open": "lid-open",
+    "long_task_progress": "kitt-red",
+    "tool_running": "kitt-red",
+    "unknown": "off",
+    "waiting_for_input": "gold-blink-solid",
+    "working": "kitt-red"
+  },
+  "custom_animations": {},
+  "format": "sidepulse-animation-profile",
+  "name": "KITT Gold",
+  "version": 1
+}

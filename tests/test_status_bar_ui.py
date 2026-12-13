@@ -1451,7 +1451,7 @@ class WindowBuildTests(StatusBarTestCase):
                 str(profile_popup.itemAtIndex_(index).title())
                 for index in range(profile_popup.numberOfItems())
             ],
-            ["Current", "Cyan", "Ember", "Neon", "Purple"],
+            ["Current", "Cyan", "Ember", "KITT Gold", "Neon", "Purple"],
         )
         self.assertFalse(
             self.controller.settings_buttons[
@@ -1574,6 +1574,8 @@ class WindowBuildTests(StatusBarTestCase):
                     "Neon Attention",
                     "Neon Complete",
                     "Neon Lid Open",
+                    "Gold Blink -> Solid",
+                    "Green Center Expand",
                     "Night Rider",
                     "Lid Open Sweep",
                     "Lid Closed Sweep",

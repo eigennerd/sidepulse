@@ -60,6 +60,7 @@ COUNT_SPECIFIC_ANIMATIONS = frozenset(
         "neon-roll",
         "neon-complete",
         "neon-lid-open",
+        "green-expand",
         "lid-open",
         "lid-closed",
     }
@@ -178,6 +179,8 @@ def program_for_agent_mode(
         "neon-attention",
         "neon-complete",
         "neon-lid-open",
+        "gold-blink-solid",
+        "green-expand",
         "lid-open",
         "lid-closed",
     }:

@@ -10,6 +10,39 @@ from .program_status import CONTEXT_LIMITS, MAX_OUTBOUND_MESSAGE_BYTES, hook_sco
 
 CLAUDE_BROWSER_WAIT_SECONDS = 10
 CLAUDE_BROWSER_PAGE_TOOLS = {'mcp__Claude_Browser__navigate', 'mcp__Claude_Browser__preview_start'}
+ANTIGRAVITY_FILE_PERMISSION_WAIT_SECONDS = 2
+ANTIGRAVITY_FILE_PERMISSION_TOOLS = {
+    'edit_file',
+    'write_file',
+    'replace_file_content',
+    'multi_replace_file_content',
+    'write_to_file',
+}
+
+
+def add_antigravity_file_permission_wait(report: dict, record) -> None:
+    from .collector import explicit_mode_for_record
+
+    invocation = record.raw.get('tool_use_id')
+    if not isinstance(invocation, str) or not invocation:
+        invocation = f"{record.tool_name or 'file_edit'}:{record.session_id or ''}"
+    call_hash = hashlib.sha256(invocation.encode('utf-8', errors='replace')).hexdigest()
+    if record.event_name == 'PostToolUse':
+        if report['context']['mode'] == 'working' and explicit_mode_for_record(record) is None:
+            report['_finished_tool'] = call_hash
+        return
+    if (
+        record.event_name != 'PreToolUse'
+        or record.tool_name not in ANTIGRAVITY_FILE_PERMISSION_TOOLS
+        or report['context']['mode'] != 'tool_running'
+    ):
+        return
+    report['_tool_wait'] = {
+        'call': call_hash,
+        'seconds': ANTIGRAVITY_FILE_PERMISSION_WAIT_SECONDS,
+        'kind': 'permission',
+        'message': 'Waiting for file edit permission.',
+    }
 
 
 def add_claude_browser_wait(report: dict, record) -> None:
@@ -118,7 +151,7 @@ def hook_report(provider: str, line: dict) -> dict | None:
         status['id'] = wait_id(record)
     if status['state'] == 'blocked':
         permission = not claude_question and ('permission' in record.event_name.lower() or (
-            provider == 'antigravity' and record.tool_name == 'ask_permission'
+            provider == 'antigravity' and record.tool_name in {'ask_permission', 'ask_custom_permission'}
         ))
         status['kind'] = 'permission' if permission else 'question'
     message = interpreted.message
@@ -139,6 +172,8 @@ def hook_report(provider: str, line: dict) -> dict | None:
         from .codex_approvals import command_identity
         if identity := command_identity(line):
             result['_codex_command'] = identity
+    if provider == 'antigravity':
+        add_antigravity_file_permission_wait(result, record)
     if provider == 'claude':
         add_claude_browser_wait(result, record)
         # All agents share a session scope. A background agent cannot answer

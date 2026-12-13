@@ -361,6 +361,8 @@ class ProgramState:
                 if isinstance(wait, dict) and update['status']['state'] == 'working':
                     update['_waiting_tool'] = identifier(wait.get('call'), 'tool call')
                     update['_wait_deadline'] = time.monotonic() + integer(wait.get('seconds'), 'seconds', 1)
+                    wait_kind = wait.get('kind')
+                    update['_wait_kind'] = wait_kind if wait_kind in {'question', 'permission'} else 'question'
                     update['_wait_message'] = text(wait.get('message'), MAX_OUTBOUND_MESSAGE_BYTES, 'message')
                 self.codex_approvals.observe(report, update)
                 self._apply_update('local', update)
@@ -384,7 +386,8 @@ class ProgramState:
                     continue
                 update = dict(row)
                 del update['_wait_deadline']
-                update['status'] = {**row['status'], 'state': 'blocked', 'kind': 'question',
+                wait_kind = update.pop('_wait_kind', 'question')
+                update['status'] = {**row['status'], 'state': 'blocked', 'kind': wait_kind,
                                     'msg': update.pop('_wait_message')}
                 update['context'] = {**row.get('context', {}), 'mode': 'waiting_for_input'}
                 # Preserve the hook time so a delayed real event can supersede it.

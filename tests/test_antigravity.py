@@ -153,3 +153,145 @@ def test_keyboard_search_uses_current_title_and_detects_duplicates(tmp_path):
         db.commit()
         assert conversation_search_title("one", path) == ("Renamed", "")
         assert conversation_search_title("absent", path) == ("", "")
+
+
+def test_antigravity_file_edit_permission_wait_and_custom_permission():
+    from unittest.mock import patch
+    from sidepulse.models import AgentMode
+    from sidepulse.program_adapter import hook_report
+
+    state = ProgramState()
+    with patch("sidepulse.program_status.time.monotonic", return_value=100.0) as clock:
+        pre = normalize_payload(
+            "PreToolUse",
+            {
+                "conversationId": "session-edit",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "call-1", "name": "edit_file", "args": {"Path": "/tmp/a.py"}},
+            },
+        )
+        state.submit(hook_report("antigravity", pre))
+        clock.return_value = 101.9
+        state.check_tool_waits()
+        assert state.statuses()[0].mode == AgentMode.TOOL_RUNNING
+
+        clock.return_value = 102.0
+        state.check_tool_waits()
+        row = state.statuses()[0]
+        assert row.mode == AgentMode.WAITING_FOR_INPUT
+        _, report = state.pending_events("test-device")[-1]
+        assert report["status"]["state"] == "blocked"
+        assert report["status"]["kind"] == "permission"
+
+        post = normalize_payload(
+            "PostToolUse",
+            {
+                "conversationId": "session-edit",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "call-1", "name": "edit_file", "args": {"Path": "/tmp/a.py"}},
+                "error": "",
+            },
+        )
+        state.submit(hook_report("antigravity", post))
+        assert state.statuses()[0].mode == AgentMode.WORKING
+
+    custom_perm = normalize_payload(
+        "PreToolUse",
+        {
+            "conversationId": "session-perm",
+            "workspacePaths": ["/work/example"],
+            "toolCall": {"id": "call-2", "name": "ask_custom_permission", "args": {"Grant": "x"}},
+        },
+    )
+    report = hook_report("antigravity", custom_perm)
+    assert report["status"]["state"] == "blocked"
+    assert report["status"]["kind"] == "permission"
+
+
+def test_antigravity_stop_transcript_enrichment_and_uppercase_error(tmp_path):
+    from sidepulse.program_adapter import hook_report
+
+    transcript = tmp_path / ".gemini" / "antigravity" / "brain" / "s1" / "transcript.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "content": "Should I push the branch to GitHub?",
+            }
+        )
+        + "\n"
+    )
+    stop_ask = normalize_payload(
+        "Stop",
+        {
+            "conversationId": "s1",
+            "transcriptPath": str(transcript),
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": True,
+        },
+    )
+    assert hook_report("antigravity", stop_ask)["status"]["state"] == "blocked"
+
+    stop_err = normalize_payload(
+        "Stop",
+        {
+            "conversationId": "s1",
+            "transcriptPath": str(transcript),
+            "terminationReason": "ERROR",
+            "fullyIdle": True,
+        },
+    )
+    assert stop_err["hook_event_name"] == "StopFailure"
+    assert hook_report("antigravity", stop_err)["status"]["state"] == "error"
+
+
+def test_kitt_gold_animation_profile_and_builtin_programs():
+    from pathlib import Path
+    from sidepulse.device_writer import validate_led_text
+    from sidepulse.led_status import program_for_agent_mode
+    from sidepulse.models import AgentMode
+    from sidepulse.settings import (
+        AGENT_ANIMATION_GOLD_BLINK_SOLID,
+        AGENT_ANIMATION_GREEN_EXPAND,
+        AGENT_ANIMATION_KITT_RED,
+        AGENT_ANIMATION_PROFILE_KITT_GOLD,
+        AGENT_ANIMATION_SLOW_OFF,
+        builtin_agent_animation_profiles,
+    )
+
+    profiles = builtin_agent_animation_profiles()
+    profile = profiles[AGENT_ANIMATION_PROFILE_KITT_GOLD]
+    assert profile.name == "KITT Gold"
+    assert profile.animations[AgentMode.IDLE_READY.value] == AGENT_ANIMATION_SLOW_OFF
+    assert profile.animations[AgentMode.WORKING.value] == AGENT_ANIMATION_KITT_RED
+    assert profile.animations[AgentMode.WAITING_FOR_INPUT.value] == AGENT_ANIMATION_GOLD_BLINK_SOLID
+    assert profile.animations[AgentMode.COMPLETED.value] == AGENT_ANIMATION_GREEN_EXPAND
+
+    profile_file = Path(__file__).resolve().parents[1] / "profiles" / "kitt-gold.json"
+    profile_json = json.loads(profile_file.read_text(encoding="utf-8"))
+    assert profile_json["name"] == "KITT Gold"
+    assert profile_json["animations"] == profile.animations
+
+    for count in (8, 2):
+        ask_prog = program_for_agent_mode(
+            AgentMode.WAITING_FOR_INPUT,
+            led_count=count,
+            animation_style=AGENT_ANIMATION_GOLD_BLINK_SOLID,
+        )
+        validate_led_text(ask_prog)
+        assert "#FF5A00 320ms pulse" in ask_prog
+        assert "repeat 3" in ask_prog
+        assert "#FF5A00 240ms ease" in ask_prog
+
+        done_prog = program_for_agent_mode(
+            AgentMode.COMPLETED,
+            led_count=count,
+            animation_style=AGENT_ANIMATION_GREEN_EXPAND,
+        )
+        validate_led_text(done_prog)
+        assert "#00FF66 180ms ease 0ms" in done_prog
+        if count == 8:
+            assert "3:#00FF66 180ms ease 0ms; 4:#00FF66 180ms ease 0ms" in done_prog
+            assert "0:#00FF66 180ms ease 270ms; 7:#00FF66 180ms ease 270ms" in done_prog
