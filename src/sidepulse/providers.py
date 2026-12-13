@@ -368,12 +368,19 @@ def is_antigravity_handler(handler: Any) -> bool:
         args = shlex.split(command)
     except ValueError:
         return False
-    return (
+    if (
         len(args) == 10
         and (Path(args[1]).name == "hook_entry.py" or args[1] == "hook-log")
         and args[2:5] == ["--provider", "antigravity", "--event"]
         and args[6] == "--log"
         and args[8:] == [";", "true"]
+    ):
+        return True
+    return (
+        len(args) == 8
+        and (Path(args[1]).name == "hook_entry.py" or args[1] == "hook-log")
+        and args[2:5] == ["--provider", "antigravity", "--log"]
+        and args[6:] == [";", "true"]
     )
 
 

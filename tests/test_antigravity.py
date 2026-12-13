@@ -208,6 +208,94 @@ def test_antigravity_file_edit_permission_wait_and_custom_permission():
     assert report["status"]["kind"] == "permission"
 
 
+def test_antigravity_read_and_parallel_permission_waits():
+    from unittest.mock import patch
+    from sidepulse.models import AgentMode
+    from sidepulse.program_adapter import hook_report
+
+    state = ProgramState()
+    with patch("sidepulse.program_status.time.monotonic", return_value=200.0) as clock:
+        read_blocked = normalize_payload(
+            "PreToolUse",
+            {
+                "conversationId": "session-read",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "read-1", "name": "read_file", "args": {"Path": "/etc/hosts"}},
+            },
+        )
+        state.submit(hook_report("antigravity", read_blocked))
+        # A sibling fast tool (e.g. update_focus or a workspace read_file) starts and finishes
+        # while read-1 is still waiting on "Allow read access".
+        sibling_pre = normalize_payload(
+            "PreToolUse",
+            {
+                "conversationId": "session-read",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "focus-1", "name": "update_focus", "args": {"focus": "Checking"}},
+            },
+        )
+        sibling_post = normalize_payload(
+            "PostToolUse",
+            {
+                "conversationId": "session-read",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "focus-1", "name": "update_focus", "args": {"focus": "Checking"}},
+                "error": "",
+            },
+        )
+        state.submit(hook_report("antigravity", sibling_pre))
+        state.submit(hook_report("antigravity", sibling_post))
+
+        clock.return_value = 201.9
+        state.check_tool_waits()
+        assert state.statuses()[0].mode == AgentMode.TOOL_RUNNING
+
+        clock.return_value = 202.0
+        state.check_tool_waits()
+        row = state.statuses()[0]
+        assert row.mode == AgentMode.WAITING_FOR_INPUT
+        assert row.message == "Waiting for file read permission."
+
+        read_done = normalize_payload(
+            "PostToolUse",
+            {
+                "conversationId": "session-read",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "read-1", "name": "read_file", "args": {"Path": "/etc/hosts"}},
+                "error": "",
+            },
+        )
+        state.submit(hook_report("antigravity", read_done))
+        assert state.statuses()[0].mode == AgentMode.WORKING
+
+        # Unsandboxed run_command also triggers a 2s permission dwell, while normal run_command does not.
+        cmd_sandboxed = normalize_payload(
+            "PreToolUse",
+            {
+                "conversationId": "session-cmd",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {"id": "cmd-1", "name": "run_command", "args": {"CommandLine": "pytest"}},
+            },
+        )
+        assert "_tool_wait" not in hook_report("antigravity", cmd_sandboxed)
+
+        cmd_bypass = normalize_payload(
+            "PreToolUse",
+            {
+                "conversationId": "session-cmd",
+                "workspacePaths": ["/work/example"],
+                "toolCall": {
+                    "id": "cmd-2",
+                    "name": "run_command",
+                    "args": {"CommandLine": "sidepulse status-bar start", "BypassSandbox": True},
+                },
+            },
+        )
+        bypass_report = hook_report("antigravity", cmd_bypass)
+        assert bypass_report["_tool_wait"]["kind"] == "permission"
+        assert bypass_report["_tool_wait"]["message"] == "Waiting for command permission."
+
+
 def test_antigravity_stop_transcript_enrichment_and_uppercase_error(tmp_path):
     from sidepulse.program_adapter import hook_report
 
@@ -281,9 +369,18 @@ def test_kitt_gold_animation_profile_and_builtin_programs():
             animation_style=AGENT_ANIMATION_GOLD_BLINK_SOLID,
         )
         validate_led_text(ask_prog)
-        assert "#FF5A00 320ms pulse" in ask_prog
-        assert "repeat 3" in ask_prog
-        assert "#FF5A00 240ms ease" in ask_prog
+        assert ask_prog.count("#FF5A00 300ms ease") == 3
+        assert ask_prog.count("off 240ms ease") == 3
+        assert ask_prog.endswith("#FF5A00 280ms ease")
+
+        kitt_prog = program_for_agent_mode(
+            AgentMode.WORKING,
+            led_count=count,
+            animation_style=AGENT_ANIMATION_KITT_RED,
+        )
+        validate_led_text(kitt_prog)
+        assert "#FF0000" in kitt_prog
+        assert "#FF1800" not in kitt_prog
 
         done_prog = program_for_agent_mode(
             AgentMode.COMPLETED,

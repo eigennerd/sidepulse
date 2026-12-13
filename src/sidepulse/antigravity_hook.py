@@ -67,6 +67,10 @@ def normalize_payload(event: str | None, raw: dict[str, Any]) -> dict[str, Any] 
                 payload["tool_use_id"] = tool["id"]
             if tool.get("name") == "ask_question":
                 payload["tool_input"] = tool.get("args")
+            elif tool.get("name") == "run_command":
+                args = tool.get("args")
+                if isinstance(args, dict) and args.get("BypassSandbox") is True:
+                    payload["tool_input"] = {"BypassSandbox": True}
         if event == "PostToolUse" and raw.get("error"):
             payload.update(hook_event_name="PostToolUseFailure", error_details=raw["error"])
     elif event == "Stop":

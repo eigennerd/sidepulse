@@ -246,6 +246,14 @@ def configure_antigravity_hooks(
             group[event] = kept
         elif entries:
             group.pop(event)
+    if isinstance(group.get("PostInvocation"), list):
+        kept_post = [entry for entry in group["PostInvocation"] if not is_antigravity_handler(entry)]
+        if kept_post != group["PostInvocation"]:
+            removed = True
+            if kept_post:
+                group["PostInvocation"] = kept_post
+            else:
+                group.pop("PostInvocation", None)
     if not uninstall:
         data["sidepulse"] = group
     elif removed and not (group.keys() - {"enabled"}):

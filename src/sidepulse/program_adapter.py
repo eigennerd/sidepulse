@@ -11,13 +11,25 @@ from .program_status import CONTEXT_LIMITS, MAX_OUTBOUND_MESSAGE_BYTES, hook_sco
 CLAUDE_BROWSER_WAIT_SECONDS = 10
 CLAUDE_BROWSER_PAGE_TOOLS = {'mcp__Claude_Browser__navigate', 'mcp__Claude_Browser__preview_start'}
 ANTIGRAVITY_FILE_PERMISSION_WAIT_SECONDS = 2
-ANTIGRAVITY_FILE_PERMISSION_TOOLS = {
+ANTIGRAVITY_READ_PERMISSION_TOOLS = {
+    'read_file',
+    'view_file',
+    'view_file_outline',
+    'view_code_item',
+    'list_dir',
+    'find_by_name',
+    'grep_search',
+}
+ANTIGRAVITY_EDIT_PERMISSION_TOOLS = {
     'edit_file',
     'write_file',
     'replace_file_content',
     'multi_replace_file_content',
     'write_to_file',
 }
+ANTIGRAVITY_FILE_PERMISSION_TOOLS = (
+    ANTIGRAVITY_READ_PERMISSION_TOOLS | ANTIGRAVITY_EDIT_PERMISSION_TOOLS
+)
 
 
 def add_antigravity_file_permission_wait(report: dict, record) -> None:
@@ -31,17 +43,25 @@ def add_antigravity_file_permission_wait(report: dict, record) -> None:
         if report['context']['mode'] == 'working' and explicit_mode_for_record(record) is None:
             report['_finished_tool'] = call_hash
         return
-    if (
-        record.event_name != 'PreToolUse'
-        or record.tool_name not in ANTIGRAVITY_FILE_PERMISSION_TOOLS
-        or report['context']['mode'] != 'tool_running'
+    if record.event_name != 'PreToolUse' or report['context']['mode'] != 'tool_running':
+        return
+    if record.tool_name in ANTIGRAVITY_READ_PERMISSION_TOOLS:
+        message = 'Waiting for file read permission.'
+    elif record.tool_name in ANTIGRAVITY_EDIT_PERMISSION_TOOLS:
+        message = 'Waiting for file edit permission.'
+    elif (
+        record.tool_name == 'run_command'
+        and isinstance(record.raw.get('tool_input'), dict)
+        and record.raw['tool_input'].get('BypassSandbox') is True
     ):
+        message = 'Waiting for command permission.'
+    else:
         return
     report['_tool_wait'] = {
         'call': call_hash,
         'seconds': ANTIGRAVITY_FILE_PERMISSION_WAIT_SECONDS,
         'kind': 'permission',
-        'message': 'Waiting for file edit permission.',
+        'message': message,
     }
 
 

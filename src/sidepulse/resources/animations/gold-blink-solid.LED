@@ -1,4 +1,8 @@
-off 80ms cosine
-#FF5A00 320ms pulse
-repeat 3
-#FF5A00 240ms ease
+off 160ms cosine
+#FF5A00 300ms ease
+off 240ms ease
+#FF5A00 300ms ease
+off 240ms ease
+#FF5A00 300ms ease
+off 240ms ease
+#FF5A00 280ms ease

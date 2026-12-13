@@ -326,9 +326,40 @@ class ProgramState:
                 previous = None
             ignored = (report.get('unless_state') == 'done' and previous is not None
                        and previous['status']['state'] == 'done' and now - previous['updated_at'] <= 1200000)
-            if previous and '_waiting_tool' in previous and report.get('_finished_tool'):
-                # A parallel tool may return while the monitored call is still open.
-                ignored = ignored or report['_finished_tool'] != previous['_waiting_tool']
+            pending_waits = (
+                {call: dict(info) for call, info in previous.get('_pending_tool_waits', {}).items()}
+                if previous else {}
+            )
+            finished_tool = report.get('_finished_tool')
+            if pending_waits and finished_tool:
+                # A parallel tool may return while a monitored call is still open.
+                if finished_tool in pending_waits:
+                    pending_waits.pop(finished_tool, None)
+                    if pending_waits:
+                        previous['_pending_tool_waits'] = pending_waits
+                        ignored = True
+                else:
+                    ignored = True
+            if (
+                previous is not None
+                and previous['status']['state'] == 'blocked'
+                and any(info.get('triggered') for info in pending_waits.values())
+                and update['status']['state'] == 'working'
+                and update.get('context', {}).get('event_name') == 'PreToolUse'
+            ):
+                # Keep an already-triggered permission/browser wait visible if a sibling tool starts.
+                wait = report.get('_tool_wait')
+                if isinstance(wait, dict):
+                    call_id = identifier(wait.get('call'), 'tool call')
+                    wait_kind = wait.get('kind')
+                    pending_waits[call_id] = {
+                        'deadline': time.monotonic() + integer(wait.get('seconds'), 'seconds', 1),
+                        'kind': wait_kind if wait_kind in {'question', 'permission'} else 'question',
+                        'message': text(wait.get('message'), MAX_OUTBOUND_MESSAGE_BYTES, 'message'),
+                        'triggered': False,
+                    }
+                    previous['_pending_tool_waits'] = pending_waits
+                ignored = True
             if previous is not None and previous['status']['state'] == 'blocked':
                 question_guard = report.get('_question_guard')
                 ignored = ignored or (
@@ -358,12 +389,24 @@ class ProgramState:
                 if t3_scan and (previous is None or previous.get('_t3_scan')):
                     update['_t3_scan'] = True
                 wait = report.get('_tool_wait')
-                if isinstance(wait, dict) and update['status']['state'] == 'working':
-                    update['_waiting_tool'] = identifier(wait.get('call'), 'tool call')
-                    update['_wait_deadline'] = time.monotonic() + integer(wait.get('seconds'), 'seconds', 1)
-                    wait_kind = wait.get('kind')
-                    update['_wait_kind'] = wait_kind if wait_kind in {'question', 'permission'} else 'question'
-                    update['_wait_message'] = text(wait.get('message'), MAX_OUTBOUND_MESSAGE_BYTES, 'message')
+                if update['status']['state'] == 'working':
+                    carry_waits = (
+                        pending_waits
+                        if update.get('context', {}).get('event_name') == 'PreToolUse'
+                        else {}
+                    )
+                    if isinstance(wait, dict):
+                        call_id = identifier(wait.get('call'), 'tool call')
+                        wait_kind = wait.get('kind')
+                        carry_waits = dict(carry_waits)
+                        carry_waits[call_id] = {
+                            'deadline': time.monotonic() + integer(wait.get('seconds'), 'seconds', 1),
+                            'kind': wait_kind if wait_kind in {'question', 'permission'} else 'question',
+                            'message': text(wait.get('message'), MAX_OUTBOUND_MESSAGE_BYTES, 'message'),
+                            'triggered': False,
+                        }
+                    if carry_waits:
+                        update['_pending_tool_waits'] = carry_waits
                 self.codex_approvals.observe(report, update)
                 self._apply_update('local', update)
                 if suppressed:
@@ -377,18 +420,39 @@ class ProgramState:
             return copy.deepcopy(ack)
 
     def check_tool_waits(self) -> None:
-        # Keep the deadline on the current local row. Replacing or removing that
-        # row cancels it, even if the session ends on the same tick.
+        # Keep the deadlines on the current local row. Replacing or removing that
+        # row cancels them, even if the session ends on the same tick.
         with self.lock:
             now = time.monotonic()
             for row in list(self._sessions.values()):
-                if '_wait_deadline' not in row or now < row['_wait_deadline']:
+                waits = row.get('_pending_tool_waits')
+                if not isinstance(waits, dict) or not waits:
                     continue
+                expired = [
+                    (call_id, info)
+                    for call_id, info in waits.items()
+                    if not info.get('triggered') and now >= info['deadline']
+                ]
+                if not expired:
+                    continue
+                expired.sort(key=lambda item: item[1]['deadline'])
+                _, chosen = expired[0]
+                updated_waits = {
+                    call_id: (
+                        {**info, 'triggered': True}
+                        if not info.get('triggered') and now >= info['deadline']
+                        else dict(info)
+                    )
+                    for call_id, info in waits.items()
+                }
                 update = dict(row)
-                del update['_wait_deadline']
-                wait_kind = update.pop('_wait_kind', 'question')
-                update['status'] = {**row['status'], 'state': 'blocked', 'kind': wait_kind,
-                                    'msg': update.pop('_wait_message')}
+                update['_pending_tool_waits'] = updated_waits
+                update['status'] = {
+                    **row['status'],
+                    'state': 'blocked',
+                    'kind': chosen.get('kind', 'question'),
+                    'msg': chosen['message'],
+                }
                 update['context'] = {**row.get('context', {}), 'mode': 'waiting_for_input'}
                 # Preserve the hook time so a delayed real event can supersede it.
                 update['seq'] += 1

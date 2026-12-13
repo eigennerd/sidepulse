@@ -4398,7 +4398,7 @@ class AgentMonitorTests(unittest.TestCase):
             animation_style=AGENT_ANIMATION_KITT_RED,
         )
         validate_led_text(red_kitt_program)
-        self.assertIn("7:#FF1800 320ms pulse 595ms", red_kitt_program)
+        self.assertIn("7:#FF0000 320ms pulse 595ms", red_kitt_program)
         for mode in AgentMode:
             with self.subTest(kitt_mode=mode.value):
                 validate_led_text(
@@ -4456,7 +4456,7 @@ class AgentMonitorTests(unittest.TestCase):
         self.assertEqual(builtin_animation_file_name("cyan-roll", 5), "cyan-roll-8.LED")
         self.assertIn("1:#00E5FF", builtin_animation_program("cyan-roll", 2))
         self.assertNotIn("2:#00E5FF", builtin_animation_program("cyan-roll", 2))
-        self.assertIn("7:#FF1800", builtin_animation_program("kitt-red", 8))
+        self.assertIn("7:#FF0000", builtin_animation_program("kitt-red", 8))
         self.assertEqual(
             builtin_animation_file_name("ember-tide", 2),
             "ember-tide-2.LED",
